@@ -16,6 +16,49 @@ const UNCAT = ''
 const VIEW_KEY = 'oc-file-view'
 const NEW_CAT = '__new__'
 
+/**
+ * 파일명으로 분류를 짐작할 때 쓰는 단어. 파일명에 이 단어가 들어 있으면 그 이름의 분류로 묶는다.
+ * 긴 단어가 먼저 걸리도록 순서대로 검사한다 (예: '임대차계약서'가 '계약서'보다 먼저).
+ */
+const KNOWN_CATEGORIES = [
+  '사업자등록증',
+  '영업신고증',
+  '위생교육',
+  '보건증',
+  '임대차계약서',
+  '근로계약서',
+  '가맹계약서',
+  '계약서',
+  '통장사본',
+  '등기부등본',
+  '인감증명',
+  '발주표',
+  '원산지',
+  '체크리스트',
+  '레시피',
+  '메뉴판',
+  '포스터',
+  '간판',
+  '시트지',
+  '로고',
+]
+
+/** 비교용: 공백·대소문자 무시 ('사업자 등록증' = '사업자등록증') */
+function norm(s: string): string {
+  return s.replace(/\s+/g, '').toLowerCase()
+}
+
+/**
+ * 미분류 파일 이름으로 분류를 짐작한다.
+ * 이미 있는 분류 이름이 파일명에 들어 있으면 그것을 먼저(긴 이름 우선), 없으면 KNOWN_CATEGORIES.
+ */
+function guessCategory(name: string, existing: string[]): string | null {
+  const n = norm(name)
+  const own = [...existing].sort((a, b) => b.length - a.length).find((c) => c && n.includes(norm(c)))
+  if (own) return own
+  return KNOWN_CATEGORIES.find((c) => n.includes(norm(c))) ?? null
+}
+
 /** 파일명에서 안전한 저장 경로를 만든다 (한글·공백·특수문자 처리) */
 function safePath(folder: string, name: string): string {
   const ext = name.includes('.') ? name.split('.').pop() : ''
@@ -140,6 +183,82 @@ export function FileManager({
       router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : '분류 변경에 실패했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 여러 파일을 한 분류로 옮긴다 (분류마다 update 한 번) */
+  async function moveMany(ids: string[], value: string): Promise<boolean> {
+    let category = value
+    if (value === NEW_CAT) {
+      const name = askNewCategory()
+      if (!name) return false
+      category = name
+    }
+    if (ids.length === 0) return false
+    setBusy(true)
+    setError('')
+    try {
+      const { error: upErr } = await createClient()
+        .from('oc_files')
+        .update({ category })
+        .in('id', ids)
+      if (upErr) throw upErr
+      router.refresh()
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '분류 변경에 실패했습니다.')
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // ── 여러 개 골라서 옮기기 ──────────────────────────────
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  function togglePick(id: string) {
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  function stopSelecting() {
+    setSelecting(false)
+    setPicked(new Set())
+  }
+
+  // ── 파일명으로 자동 분류 ───────────────────────────────
+  // 미분류 파일 중 이름으로 분류를 짐작할 수 있는 것들을 분류별로 모은다
+  const autoPlan = new Map<string, string[]>()
+  for (const f of files) {
+    if (f.category !== UNCAT) continue
+    const c = guessCategory(f.name, categories)
+    if (!c) continue
+    autoPlan.set(c, [...(autoPlan.get(c) ?? []), f.id])
+  }
+  const autoCount = Array.from(autoPlan.values()).reduce((s, ids) => s + ids.length, 0)
+  const [autoOpen, setAutoOpen] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  async function runAutoSort() {
+    setBusy(true)
+    setError('')
+    try {
+      const supabase = createClient()
+      for (const [category, ids] of Array.from(autoPlan.entries())) {
+        const { error: upErr } = await supabase.from('oc_files').update({ category }).in('id', ids)
+        if (upErr) throw upErr
+      }
+      setNotice(`${autoCount}개 파일을 ${autoPlan.size}개 분류로 정리했습니다.`)
+      setAutoOpen(false)
+      setTab(ALL)
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '자동 분류에 실패했습니다.')
     } finally {
       setBusy(false)
     }
@@ -296,6 +415,73 @@ export function FileManager({
         </div>
       )}
 
+      {notice && (
+        <div
+          role="status"
+          className="mb-3 flex items-center justify-between gap-2 rounded-[10px] border border-good/30 bg-good/[.06] px-3.5 py-2.5 text-[13px] font-semibold text-[#0a7d0a]"
+        >
+          {notice}
+          <button type="button" onClick={() => setNotice('')} aria-label="닫기" className="px-1">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* 파일명으로 자동 분류 — 미분류 중 이름으로 짐작되는 파일이 있을 때만 */}
+      {isOwner && !q && autoCount > 0 && (
+        <div className="mb-3 rounded-[10px] border border-brand/30 bg-brand/[.05] px-3.5 py-3 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-ink">
+              📂 미분류 파일 {autoCount}개를 파일명으로 묶을 수 있어요
+            </span>
+            {!autoOpen && (
+              <button
+                type="button"
+                onClick={() => setAutoOpen(true)}
+                className="btn !min-h-0 !px-3 !py-1.5 !text-xs"
+              >
+                자동 분류 보기
+              </button>
+            )}
+          </div>
+          {autoOpen && (
+            <div className="mt-2.5">
+              <ul className="m-0 grid list-none gap-1 p-0">
+                {Array.from(autoPlan.entries()).map(([c, ids]) => (
+                  <li key={c} className="flex items-center gap-2">
+                    <span className="font-bold">📁 {c}</span>
+                    <span className="text-muted">
+                      {ids.length}개
+                      {categories.includes(c) ? ' (기존 분류에 추가)' : ' (새 분류)'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-2.5 flex gap-2">
+                <button
+                  type="button"
+                  onClick={runAutoSort}
+                  disabled={busy}
+                  className="btn !min-h-0 !px-3 !py-1.5 !text-xs"
+                >
+                  {busy ? '정리 중…' : '이대로 정리하기'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoOpen(false)}
+                  className="btn-ghost !min-h-0 !px-3 !py-1.5 !text-xs"
+                >
+                  취소
+                </button>
+              </div>
+              <p className="m-0 mt-2 text-[12px] text-muted">
+                이름으로 못 찾은 파일은 미분류에 남아요. 정리한 뒤에도 각 파일의 분류는 언제든 바꿀 수 있어요.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 파일 검색 */}
       {files.length > 0 && (
         <div className="relative mb-3">
@@ -449,6 +635,20 @@ export function FileManager({
             </button>
           )}
         </div>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => (selecting ? stopSelecting() : (setSelecting(true), setMenuFor(null)))}
+              aria-pressed={selecting}
+              className={`h-10 shrink-0 rounded-lg border px-3 text-[12.5px] font-bold transition sm:h-8 ${
+                selecting
+                  ? 'border-ink bg-ink text-white'
+                  : 'border-line bg-white text-ink-2 hover:border-brand/40'
+              }`}
+            >
+              {selecting ? '선택 끝' : '선택'}
+            </button>
+          )}
           <div className="flex shrink-0 rounded-lg border border-line p-0.5" role="group" aria-label="보기 방식">
             {(
               [
@@ -474,6 +674,59 @@ export function FileManager({
         </div>
       )}
 
+      {/* 선택 모드 — 고른 파일을 한 분류로 옮긴다 */}
+      {selecting && !showFolders && (
+        <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-ink/15 bg-white px-3 py-2.5 shadow-md">
+          <span className="text-[13px] font-bold">
+            {picked.size > 0 ? `${picked.size}개 선택` : '옮길 파일을 눌러서 고르세요'}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setPicked(
+                shown.every((f) => picked.has(f.id)) ? new Set() : new Set(shown.map((f) => f.id)),
+              )
+            }
+            className="rounded-md px-2 py-1 text-[12px] font-semibold text-muted hover:bg-line-soft hover:text-ink"
+          >
+            {shown.length > 0 && shown.every((f) => picked.has(f.id)) ? '전체 해제' : '보이는 것 전체 선택'}
+          </button>
+          <div className="ml-auto flex items-center gap-2">
+            <select
+              value=""
+              disabled={busy || picked.size === 0}
+              aria-label="선택한 파일을 옮길 분류"
+              onChange={async (e) => {
+                const ok = await moveMany(Array.from(picked), e.target.value)
+                if (ok) {
+                  setNotice(`${picked.size}개 파일을 옮겼습니다.`)
+                  stopSelecting()
+                }
+              }}
+              className="rounded-md border border-brand bg-brand px-2 py-1.5 text-[12.5px] font-bold text-white disabled:opacity-50"
+            >
+              <option value="" disabled>
+                분류로 옮기기…
+              </option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              <option value={UNCAT}>미분류</option>
+              <option value={NEW_CAT}>+ 새 분류 만들어 옮기기…</option>
+            </select>
+            <button
+              type="button"
+              onClick={stopSelecting}
+              className="btn-ghost !min-h-0 !px-3 !py-1.5 !text-xs"
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      )}
+
       {showFolders ? null : files.length === 0 ? (
         <p className="py-10 text-center text-[13px] text-muted">
           아직 올라온 파일이 없습니다.
@@ -495,13 +748,33 @@ export function FileManager({
           {shown.map((f) => (
             <div
               key={f.id}
-              className="relative flex flex-col overflow-hidden rounded-xl border border-line bg-white"
+              className={`relative flex flex-col overflow-hidden rounded-xl border bg-white ${
+                selecting && picked.has(f.id) ? 'border-brand ring-2 ring-brand/40' : 'border-line'
+              }`}
             >
+              {selecting && (
+                <span
+                  aria-hidden
+                  className={`pointer-events-none absolute left-2 top-2 z-10 grid h-6 w-6 place-items-center rounded-md border-2 text-[13px] font-black ${
+                    picked.has(f.id) ? 'border-brand bg-brand text-white' : 'border-white bg-black/25 text-transparent'
+                  }`}
+                >
+                  ✓
+                </span>
+              )}
               <button
                 type="button"
-                onClick={() => (canPreview(f, thumbs) ? setPreviewing(f) : undefined)}
+                onClick={() =>
+                  selecting
+                    ? togglePick(f.id)
+                    : canPreview(f, thumbs)
+                      ? setPreviewing(f)
+                      : undefined
+                }
+                aria-pressed={selecting ? picked.has(f.id) : undefined}
+                aria-label={selecting ? `${f.name} 선택` : undefined}
                 className="block aspect-square w-full overflow-hidden bg-[#fbfaf8]"
-                title={canPreview(f, thumbs) ? '미리보기' : f.name}
+                title={selecting ? '선택' : canPreview(f, thumbs) ? '미리보기' : f.name}
               >
                 {thumbs[f.id] ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -619,6 +892,15 @@ export function FileManager({
           {shown.map((f) => (
             // 폰: [썸네일 | 이름] 한 줄, 버튼들은 다음 줄로 내려간다. PC: 한 줄.
             <div key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 sm:flex-nowrap">
+              {selecting && (
+                <input
+                  type="checkbox"
+                  checked={picked.has(f.id)}
+                  onChange={() => togglePick(f.id)}
+                  aria-label={`${f.name} 선택`}
+                  className="h-5 w-5 shrink-0 accent-[#f0542d]"
+                />
+              )}
               {thumbs[f.id] ? (
                 // 이미지 원본 또는 AI·PDF 미리보기 썸네일 (누르면 미리보기)
                 <button
