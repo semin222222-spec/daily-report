@@ -157,7 +157,7 @@ function ItemRow({
           <span className="text-[12px] text-muted">= {item.alias_of || '선택 필요'}</span>
         ) : (
           <span className={`pill ${ready ? 'pill-g' : 'bg-line-soft text-muted'}`}>
-            {price ? perUnit(price) : '미입력'}
+            {price ? perUnit(price) + (ready ? '' : ' · 무게 필요') : '미입력'}
           </span>
         )}
         <span className={`text-[11px] text-muted transition ${open ? 'rotate-90' : ''}`}>▶</span>

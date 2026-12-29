@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import type { Recipe } from '@/lib/recipes'
 import {
   DEFAULT_G,
+  UNIT_LABEL,
   canonical,
   convertUnits,
   emptyItem,
@@ -65,10 +66,18 @@ export function Guide({
       </div>
 
       <div className="card">
-        <p className="text-[13px] font-semibold text-muted">
-          {recipe.name}
-          {name && ` · ${step + 1}/${queue.length}`}
-        </p>
+        {/* 다음 메뉴로 넘어간 것을 놓치지 않도록 메뉴 이름을 재료 이름과 따로 크게 보여준다 */}
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="min-w-0 text-[15.5px] font-extrabold text-brand-deep">
+            <span className="mr-1.5 text-[12px] font-semibold text-muted">메뉴</span>
+            {recipe.name}
+          </p>
+          {name && (
+            <p className="shrink-0 text-[12.5px] font-semibold text-muted">
+              재료 {step + 1}/{queue.length}
+            </p>
+          )}
+        </div>
         {queue.length > 0 && (
           <div className="bar mt-2" aria-hidden>
             <span style={{ width: `${(step / queue.length) * 100}%` }} />
@@ -162,6 +171,9 @@ function Question({
     ? results.reduce((s, r) => s + (r.ok ? r.value : 0), 0)
     : null
   const pieces = item.kind === 'buy' && (usage?.units ?? []).includes('ea')
+  // 가격이 이미 있으면 다시 묻지 않고, 비어 있는 것만 묻는다. 입력 도중에 칸이 사라지지 않게 처음에 정한다.
+  const priced = item.kind === 'buy' && item.pack_price != null && !!item.pack_qty
+  const [askPrice, setAskPrice] = useState(!priced)
   const forBatch = lines.length === 0 ? usage?.batches ?? [] : []
 
   function exclude() {
@@ -190,6 +202,20 @@ function Question({
         <div className="mt-5 space-y-4">
           {item.kind === 'batch' ? (
             <BatchEditor item={item} items={items} patch={patchItem} />
+          ) : !askPrice ? (
+            <p className="flex items-center gap-2 text-[13px] text-ink-2">
+              <span className="flex-1">
+                매입가는 있어요: {item.pack_qty!.toLocaleString('ko-KR')}
+                {UNIT_LABEL[item.pack_unit]} {won(item.pack_price!)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAskPrice(true)}
+                className="min-h-[40px] px-2 text-[12.5px] font-semibold text-muted underline"
+              >
+                고치기
+              </button>
+            </p>
           ) : (
             <div>
               <p className="fld-label">얼마에, 얼마만큼 사 오세요?</p>
@@ -203,6 +229,11 @@ function Question({
             </div>
           )}
           <ConvertFields item={item} units={units} patch={patchItem} />
+          {!askPrice && units.includes('ea') && (
+            <p className="!mt-1.5 text-[11.5px] leading-relaxed text-muted">
+              레시피의 1ea가 썬 한 조각이면 그 한 조각의 무게를 넣으세요.
+            </p>
+          )}
           {blank && (
             <div>
               <p className="fld-label">한 번에 얼마나 넣으세요?</p>
