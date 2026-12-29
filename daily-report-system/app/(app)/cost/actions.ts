@@ -59,7 +59,7 @@ export async function saveCostItem(item: CostItem): Promise<SaveResult> {
     alias_of: text(item.alias_of, 60),
   })
   if (error) return { ok: false, error: error.message }
-  revalidatePath('/owner-center/cost')
+  revalidatePath('/cost')
   return { ok: true }
 }
 
@@ -79,6 +79,6 @@ export async function saveCostMenu(menu: CostMenu): Promise<SaveResult> {
     extras: lines(menu.extras),
   })
   if (error) return { ok: false, error: error.message }
-  revalidatePath('/owner-center/cost')
+  revalidatePath('/cost')
   return { ok: true }
 }

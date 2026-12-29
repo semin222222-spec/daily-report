@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { assertOwner, getSessionContext } from '@/lib/session'
 import type { Recipe, RecipeCategory } from '@/lib/recipes'
@@ -8,7 +7,7 @@ import { CostCalculator } from './CostCalculator'
 
 export const dynamic = 'force-dynamic'
 
-/** 08. 원가계산기 — 오너 전용. DB도 is_owner() 로 잠겨 있다 (035 마이그레이션) */
+/** 원가계산기 — 오너 전용. DB도 is_owner() 로 잠겨 있다 (035 마이그레이션) */
 export default async function CostPage() {
   const { profile } = await getSessionContext()
   assertOwner(profile)
@@ -29,16 +28,13 @@ export default async function CostPage() {
   return (
     <>
       <div className="mb-4">
-        <Link href="/owner-center" className="text-[13px] font-semibold text-muted hover:text-ink">
-          ← 점주센터
-        </Link>
-        <div className="mt-1 flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/[.08] text-[22px]">
             🧮
           </span>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-[19px] font-extrabold">08. 원가계산기</h2>
+              <h2 className="text-[19px] font-extrabold">원가계산기</h2>
               <span className="adminonly-tag">관리자만</span>
             </div>
             <p className="text-[12.5px] text-muted">

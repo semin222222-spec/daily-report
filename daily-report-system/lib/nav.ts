@@ -10,6 +10,8 @@ export interface NavItem {
    * 다시 쓰려면 이 줄만 지우면 된다.
    */
   hidden?: boolean
+  /** true면 오너에게만 보인다. 점장에게 권한으로 열어줄 수도 없다 */
+  ownerOnly?: boolean
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -32,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
   // 블로그 리뷰 자동 수집을 붙이면 그때 다시 켠다. /reviews 로 직접 들어가면 동작한다.
   { href: '/reviews', icon: '⭐', label: '리뷰 모아보기', hidden: true },
   { href: '/owner-center', icon: '🔐', label: '점주센터' },
+  { href: '/cost', icon: '🧮', label: '원가계산기', ownerOnly: true },
   { href: '/purchases', icon: '🚚', label: '거래처 매입 현황' },
   { href: '/settings', icon: '⚙️', label: '설정' },
 ]
