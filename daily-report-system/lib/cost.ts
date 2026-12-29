@@ -467,10 +467,24 @@ export function problemText(p: Problem): string {
     case 'price':
       return `${p.name} 매입가 미입력`
     case 'convert':
-      return `${p.name} 1${UNIT_LABEL[p.unit]}이 몇 g인지 필요`
+      return `${p.name} 1${UNIT_LABEL[p.unit]} 무게 필요`
     case 'amount':
       return `${p.name} 수량 미입력`
     case 'cycle':
       return `${p.name} 배합이 자기 자신을 가리킴`
   }
+}
+
+/** 이 메뉴의 원가를 마저 계산하려면 값을 넣어야 하는 재료들 (대표 이름, 중복 없이) */
+export function menuTodos(cost: MenuCost, items: CostItemMap): string[] {
+  const names = new Set<string>()
+  for (const { result } of cost.lines) {
+    if (!result.ok) for (const p of result.problems) names.add(canonical(p.name, items))
+  }
+  return Array.from(names)
+}
+
+/** 문장이 통째로 적힌 소스 칸처럼, 재료 이름으로 보기 어려운 줄 */
+export function isSentence(name: string): boolean {
+  return name.length > MAX_NAME
 }

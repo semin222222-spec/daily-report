@@ -22,6 +22,8 @@ export function MenuTab({
   menus,
   costs,
   itemNames,
+  todos,
+  onGuide,
   patchMenu,
 }: {
   categories: RecipeCategory[]
@@ -29,6 +31,9 @@ export function MenuTab({
   menus: Record<string, CostMenu>
   costs: Record<string, MenuCost>
   itemNames: string[]
+  /** 메뉴별로 더 넣어야 하는 재료 수 */
+  todos: Record<string, number>
+  onGuide: (recipeId: string) => void
   patchMenu: (recipe: Recipe, patch: Partial<CostMenu>) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
@@ -54,7 +59,7 @@ export function MenuTab({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-        <p className="min-w-0 flex-1">메뉴를 누르면 재료별 원가가 나옵니다.</p>
+        <p className="min-w-0 flex-1">메뉴를 누르면 재료별 금액이 나옵니다.</p>
         <select
           aria-label="정렬"
           value={sort}
@@ -82,6 +87,8 @@ export function MenuTab({
                 recipe={r}
                 menu={menus[r.id] ?? emptyMenu(r.id)}
                 cost={costs[r.id]}
+                todo={todos[r.id]}
+                onGuide={() => onGuide(r.id)}
                 open={open === r.id}
                 onToggle={() => setOpen(open === r.id ? null : r.id)}
                 patch={(p) => patchMenu(r, p)}
@@ -98,6 +105,8 @@ function MenuRow({
   recipe,
   menu,
   cost,
+  todo,
+  onGuide,
   open,
   onToggle,
   patch,
@@ -105,60 +114,96 @@ function MenuRow({
   recipe: Recipe
   menu: CostMenu
   cost: MenuCost
+  todo: number
+  onGuide: () => void
   open: boolean
   onToggle: () => void
   patch: (p: Partial<CostMenu>) => void
 }) {
   const empty = cost.lines.length === 0
-  // 아직 하나도 계산되지 않았으면 "₩0"이 아니라 빈 값으로 둔다
-  const unknown = empty || cost.missing === cost.lines.length
-  const atLeast = cost.missing > 0 ? '최소 ' : ''
-  const atMost = cost.missing > 0 ? '최대 ' : ''
+  const finished = cost.complete && cost.rate != null
 
   return (
     <div className="border-b border-line-soft last:border-b-0">
-      <div className="grid grid-cols-[1fr_128px] items-center gap-x-3 gap-y-2 px-3 py-3 sm:grid-cols-[1fr_128px_230px] sm:px-4">
+      <div className="flex items-center gap-2 px-3 py-1.5 sm:px-4">
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="flex min-h-[40px] min-w-0 items-center gap-2 text-left"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left"
         >
           <span className={`text-[11px] text-muted transition ${open ? 'rotate-90' : ''}`}>▶</span>
-          <span className="min-w-0">
-            <span className="block text-[14px] font-bold">{recipe.name}</span>
-            {cost.complete ? (
-              <span className="text-[11.5px] font-semibold text-[#0a7d0a]">계산 완료</span>
-            ) : (
-              <span className="text-[11.5px] font-semibold text-brand-deep">
-                {empty ? '레시피에 재료 없음' : `미입력 ${cost.missing}/${cost.lines.length}`}
-              </span>
-            )}
-          </span>
+          <span className="min-w-0 flex-1 text-[14px] font-bold">{recipe.name}</span>
+          {finished && (
+            <span className="text-right tabular-nums">
+              <span className="block text-[14px] font-extrabold">{pct(cost.rate!)}</span>
+              <span className="block text-[11.5px] text-muted">원가 {won(cost.cost)}</span>
+            </span>
+          )}
         </button>
-        <NumField
-          aria-label={`${recipe.name} 판매가`}
-          placeholder="판매가"
-          suffix="원"
-          value={menu.sale_price}
-          onCommit={(v) => patch({ sale_price: v })}
-        />
-        <dl className="col-span-2 grid grid-cols-3 gap-2 text-right tabular-nums sm:col-span-1">
-          <Figure label="원가" value={unknown ? '–' : atLeast + won(cost.cost)} />
-          <Figure
-            label="원가율"
-            value={unknown || cost.rate == null ? '–' : atLeast + pct(cost.rate)}
-            strong
-          />
-          <Figure
-            label="남는 돈"
-            value={unknown || cost.margin == null ? '–' : atMost + won(cost.margin)}
-            bad={!unknown && cost.margin != null && cost.margin < 0}
-          />
-        </dl>
+        {!finished &&
+          (empty ? (
+            <span className="text-[12px] text-muted">레시피에 재료 없음</span>
+          ) : (
+            <button type="button" onClick={onGuide} className="btn-ghost shrink-0 !px-3 !py-1.5 !text-xs">
+              {todo > 0 ? `재료 ${todo}개 넣기` : '판매가 넣기'}
+            </button>
+          ))}
       </div>
+      {open && (
+        <div className="border-t border-line-soft bg-page/60 px-3 pt-3 sm:px-4">
+          <MenuResult name={recipe.name} menu={menu} cost={cost} patch={patch} />
+        </div>
+      )}
       {open && <MenuDetail recipe={recipe} menu={menu} cost={cost} patch={patch} />}
     </div>
+  )
+}
+
+/** 판매가 입력 + 원가·원가율·남는 돈 */
+export function MenuResult({
+  name,
+  menu,
+  cost,
+  patch,
+}: {
+  name: string
+  menu: CostMenu
+  cost: MenuCost
+  patch: (p: Partial<CostMenu>) => void
+}) {
+  // 아직 하나도 계산되지 않았으면 "₩0"이 아니라 빈 값으로 둔다
+  const unknown = cost.missing === cost.lines.length
+  const atLeast = cost.missing > 0 ? '최소 ' : ''
+  const atMost = cost.missing > 0 ? '최대 ' : ''
+  return (
+    <>
+      <label className="flex items-center gap-3 text-[13px] font-bold">
+        <span className="flex-1">판매가</span>
+        <span className="w-[150px]">
+          <NumField
+            aria-label={`${name} 판매가`}
+            placeholder="0"
+            suffix="원"
+            value={menu.sale_price}
+            onCommit={(v) => patch({ sale_price: v })}
+          />
+        </span>
+      </label>
+      <dl className="mt-3 grid grid-cols-3 gap-2 tabular-nums">
+        <Figure label="원가" value={unknown ? '–' : atLeast + won(cost.cost)} />
+        <Figure
+          label="원가율"
+          value={unknown || cost.rate == null ? '–' : atLeast + pct(cost.rate)}
+          strong
+        />
+        <Figure
+          label="남는 돈"
+          value={unknown || cost.margin == null ? '–' : atMost + won(cost.margin)}
+          bad={!unknown && cost.margin != null && cost.margin < 0}
+        />
+      </dl>
+    </>
   )
 }
 
@@ -175,9 +220,9 @@ function Figure({
 }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] text-muted">{label}</dt>
+      <dt className="text-[11.5px] text-muted">{label}</dt>
       <dd
-        className={`text-[12.5px] ${strong ? 'font-extrabold' : 'font-semibold'} ${bad ? 'text-bad' : ''}`}
+        className={`text-[14px] ${strong ? 'font-extrabold' : 'font-semibold'} ${bad ? 'text-bad' : ''}`}
       >
         {value}
       </dd>
@@ -208,7 +253,7 @@ function MenuDetail({
   const recipeLines = cost.lines.filter((l) => l.line.source !== 'extra')
 
   return (
-    <div className="border-t border-line-soft bg-page/60 px-3 py-3 sm:px-4">
+    <div className="bg-page/60 px-3 py-3 sm:px-4">
       {recipeLines.length > 0 && (
         <ul>
           {recipeLines.map(({ line, result }) => {

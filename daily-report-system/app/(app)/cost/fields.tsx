@@ -20,6 +20,7 @@ function CommitField<T>({
   placeholder?: string
   inputMode?: 'decimal' | 'text'
   list?: string
+  autoFocus?: boolean
   'aria-label': string
 }) {
   const [text, setText] = useState(value)
@@ -62,6 +63,7 @@ export function NumField({
   suffix?: string
   className?: string
   placeholder?: string
+  autoFocus?: boolean
   'aria-label': string
 }) {
   return (

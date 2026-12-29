@@ -17,13 +17,14 @@ import {
   type CostKind,
   type ItemUsage,
   type PackUnit,
+  type UseUnit,
 } from '@/lib/cost'
 import { NumField, TextField } from './fields'
 
 type Filter = 'all' | 'todo' | 'done'
 
 /** 값이 다 들어가서 계산에 쓸 수 있는 재료인가 */
-function isReady(u: ItemUsage, items: CostItemMap): boolean {
+export function isReady(u: ItemUsage, items: CostItemMap): boolean {
   const item = items[u.name]
   if (item?.kind === 'alias') return true
   if (!item || !unitPrice(u.name, items)) return false
@@ -58,15 +59,18 @@ export function ItemTab({
     )
   }
 
+  const [open, setOpen] = useState<string | null>(null)
   const q = query.trim()
-  const list = usages.filter((u) => (!picked || picked.has(u.name)) && (!q || u.name.includes(q)))
+  const hit = usages.filter((u) => (!picked || picked.has(u.name)) && (!q || u.name.includes(q)))
+  // 이름만 묶어둔 줄은 입력할 게 없으니 맨 아래로
+  const isAlias = (u: ItemUsage) => items[u.name]?.kind === 'alias'
+  const list = [...hit.filter((u) => !isAlias(u)), ...hit.filter(isAlias)]
   const names = usages.map((u) => u.name)
 
   return (
     <>
       <p className="mb-3 text-[12.5px] leading-relaxed text-muted">
-        사 오는 가격과 그 안에 든 양을 넣으세요. 예: 참기름 한 통 18,000원에 1,800ml. 많이 쓰는
-        재료부터 나옵니다.
+        재료를 누르면 매입가를 넣거나 고칠 수 있습니다. 많이 쓰는 재료부터 나옵니다.
       </p>
       <div className="mb-3 flex flex-wrap gap-2">
         <input
@@ -109,6 +113,8 @@ export function ItemTab({
             item={items[u.name] ?? emptyItem(u.name)}
             items={items}
             names={names}
+            open={open === u.name}
+            onToggle={() => setOpen(open === u.name ? null : u.name)}
             patch={(p) => patchItem(u.name, p)}
           />
         ))}
@@ -122,12 +128,16 @@ function ItemRow({
   item,
   items,
   names,
+  open,
+  onToggle,
   patch,
 }: {
   usage: ItemUsage
   item: CostItem
   items: CostItemMap
   names: string[]
+  open: boolean
+  onToggle: () => void
   patch: (p: Partial<CostItem>) => void
 }) {
   const converts = item.kind === 'alias' ? [] : convertUnits(item, usage.units)
@@ -135,18 +145,27 @@ function ItemRow({
   const ready = isReady(usage, items)
 
   return (
-    <div className="border-b border-line-soft px-3 py-3 last:border-b-0 sm:px-4">
-      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[1fr_330px] sm:items-start">
+    <div className="border-b border-line-soft px-3 last:border-b-0 sm:px-4">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex min-h-[48px] w-full items-center gap-2 text-left"
+      >
+        <span className="min-w-0 flex-1 truncate text-[14px] font-bold">{item.name}</span>
+        {item.kind === 'alias' ? (
+          <span className="text-[12px] text-muted">= {item.alias_of || '선택 필요'}</span>
+        ) : (
+          <span className={`pill ${ready ? 'pill-g' : 'bg-line-soft text-muted'}`}>
+            {price ? perUnit(price) : '미입력'}
+          </span>
+        )}
+        <span className={`text-[11px] text-muted transition ${open ? 'rotate-90' : ''}`}>▶</span>
+      </button>
+      {open && (
+      <div className="grid gap-x-4 pb-3 gap-y-2 sm:grid-cols-[1fr_330px] sm:items-start">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2">
-            <span className="text-[14px] font-bold">{item.name}</span>
-            {item.kind !== 'alias' && (
-              <span className={`pill ${ready ? 'pill-g' : 'pill-w'}`}>
-                {price ? perUnit(price) : '미입력'}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 truncate text-[11.5px] text-muted" title={usedIn(usage)}>
+          <p className="text-[11.5px] leading-relaxed text-muted">
             {usedIn(usage)}
           </p>
           <select
@@ -163,34 +182,7 @@ function ItemRow({
 
         <div className="space-y-2">
           {item.kind === 'buy' && (
-            <div className="grid grid-cols-[1.3fr_1fr_84px] gap-2">
-              <NumField
-                aria-label={`${item.name} 매입가`}
-                placeholder="매입가"
-                suffix="원"
-                allowZero
-                value={item.pack_price}
-                onCommit={(v) => patch({ pack_price: v })}
-              />
-              <NumField
-                aria-label={`${item.name} 들어 있는 양`}
-                placeholder="양"
-                value={item.pack_qty}
-                onCommit={(v) => patch({ pack_qty: v })}
-              />
-              <select
-                aria-label={`${item.name} 단위`}
-                value={item.pack_unit}
-                onChange={(e) => patch({ pack_unit: e.target.value as PackUnit })}
-                className="fld-input !px-2 !py-2"
-              >
-                {(['g', 'ml', 'ea', 'pk', 'box'] as const).map((u) => (
-                  <option key={u} value={u}>
-                    {UNIT_LABEL[u]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <PackFields item={item} patch={patch} />
           )}
 
           {item.kind === 'batch' && <BatchEditor item={item} items={items} patch={patch} />}
@@ -214,25 +206,7 @@ function ItemRow({
             </select>
           )}
 
-          {converts.map((u) => (
-            <label key={u} className="flex items-center gap-2 text-[12.5px] text-ink-2">
-              <span className="flex-1">1{UNIT_LABEL[u]}은 몇 g?</span>
-              <span className="w-[120px]">
-                <NumField
-                  aria-label={`${item.name} 1${UNIT_LABEL[u]}의 무게`}
-                  placeholder={DEFAULT_G[u] ? `기본 ${DEFAULT_G[u]}` : '필요'}
-                  suffix="g"
-                  value={item.unit_g[u] ?? null}
-                  onCommit={(v) => {
-                    const unit_g = { ...item.unit_g }
-                    if (v) unit_g[u] = v
-                    else delete unit_g[u]
-                    patch({ unit_g })
-                  }}
-                />
-              </span>
-            </label>
-          ))}
+          <ConvertFields item={item} units={converts} patch={patch} />
 
           {item.kind !== 'alias' && (usage.blanks > 0 || item.default_amount) && (
             <label className="flex items-center gap-2 text-[12.5px] text-ink-2">
@@ -257,11 +231,12 @@ function ItemRow({
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }
 
-function BatchEditor({
+export function BatchEditor({
   item,
   items,
   patch,
@@ -322,4 +297,82 @@ function usedIn(u: ItemUsage): string {
 function perUnit({ price, unit }: { price: number; unit: PackUnit }): string {
   const n = price.toLocaleString('ko-KR', { maximumFractionDigits: price < 100 ? 2 : 0 })
   return `1${UNIT_LABEL[unit]} ₩${n}`
+}
+
+/** 얼마에 · 얼마만큼 · 단위 */
+export function PackFields({
+  item,
+  patch,
+  autoFocus,
+}: {
+  item: CostItem
+  patch: (p: Partial<CostItem>) => void
+  autoFocus?: boolean
+}) {
+  return (
+    <div className="grid grid-cols-[1.3fr_1fr_84px] gap-2">
+      <NumField
+        aria-label={`${item.name} 매입가`}
+        placeholder="매입가"
+        autoFocus={autoFocus}
+        suffix="원"
+        allowZero
+        value={item.pack_price}
+        onCommit={(v) => patch({ pack_price: v })}
+      />
+      <NumField
+        aria-label={`${item.name} 들어 있는 양`}
+        placeholder="양"
+        value={item.pack_qty}
+        onCommit={(v) => patch({ pack_qty: v })}
+      />
+      <select
+        aria-label={`${item.name} 단위`}
+        value={item.pack_unit}
+        onChange={(e) => patch({ pack_unit: e.target.value as PackUnit })}
+        className="fld-input !px-2 !py-2"
+      >
+        {(['g', 'ml', 'ea', 'pk', 'box'] as const).map((u) => (
+          <option key={u} value={u}>
+            {UNIT_LABEL[u]}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+/** 1개·1팩 등이 몇 g인지 */
+export function ConvertFields({
+  item,
+  units,
+  patch,
+}: {
+  item: CostItem
+  units: UseUnit[]
+  patch: (p: Partial<CostItem>) => void
+}) {
+  return (
+    <>
+      {units.map((u) => (
+        <label key={u} className="flex items-center gap-2 text-[12.5px] text-ink-2">
+          <span className="flex-1">1{UNIT_LABEL[u]} 무게</span>
+          <span className="w-[120px]">
+            <NumField
+              aria-label={`${item.name} 1${UNIT_LABEL[u]}의 무게`}
+              placeholder={DEFAULT_G[u] ? `기본 ${DEFAULT_G[u]}` : '필요'}
+              suffix="g"
+              value={item.unit_g[u] ?? null}
+              onCommit={(v) => {
+                const unit_g = { ...item.unit_g }
+                if (v) unit_g[u] = v
+                else delete unit_g[u]
+                patch({ unit_g })
+              }}
+            />
+          </span>
+        </label>
+      ))}
+    </>
+  )
 }
