@@ -9,7 +9,7 @@
 /** 점주센터 PIN 통과 여부를 담는 쿠키 이름 */
 export const OC_COOKIE = 'oc_ok'
 
-export type FolderKind = 'order' | 'files' | 'recipe' | 'coupang' | 'setup'
+export type FolderKind = 'order' | 'files' | 'recipe' | 'coupang' | 'setup' | 'cost'
 
 export interface OwnerFolder {
   slug: string
@@ -119,6 +119,16 @@ export const OWNER_FOLDERS: OwnerFolder[] = [
     kind: 'setup',
   },
 ]
+
+/** 08. 원가계산기 — 오너 전용이라 공용 목록(OWNER_FOLDERS)과 따로 둔다 */
+export const COST_FOLDER: OwnerFolder = {
+  slug: 'cost',
+  no: '08',
+  title: '원가계산기',
+  desc: '재료 매입가와 판매가를 넣으면 레시피 기준으로 메뉴별 원가·원가율 계산',
+  icon: '🧮',
+  kind: 'cost',
+}
 
 export function ownerFolder(slug: string): OwnerFolder | undefined {
   return OWNER_FOLDERS.find((f) => f.slug === slug)
