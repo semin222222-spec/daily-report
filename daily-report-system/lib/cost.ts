@@ -306,7 +306,9 @@ export const SOURCE_LABEL: Record<LineSource, string> = {
  */
 export function menuLines(recipe: Recipe, menu: CostMenu, items: CostItemMap): CostLine[] {
   const lines: CostLine[] = []
-  const used = new Set<string>()
+  /** 이미 나온 이름 그대로 / 대표 이름 중 수량이 안 적힌 것 */
+  const usedNames = new Set<string>()
+  const usedBlank = new Set<string>()
   const count: Record<string, number> = {}
 
   const push = (source: LineSource, rawName: string, rawAmount: string) => {
@@ -327,7 +329,8 @@ export function menuLines(recipe: Recipe, menu: CostMenu, items: CostItemMap): C
           ? [def, 'default']
           : ['', 'none']
     lines.push({ key, source, name: split.name, recipeAmount, amount, amountFrom })
-    used.add(canonical(split.name, items))
+    usedNames.add(split.name)
+    if (!recipeAmount) usedBlank.add(canonical(split.name, items))
   }
 
   for (const i of recipe.ingredients) push('ingredient', i.name, i.amount)
@@ -335,7 +338,9 @@ export function menuLines(recipe: Recipe, menu: CostMenu, items: CostItemMap): C
     for (const token of recipe[source].split(/[,\n]/)) {
       const { name, amount } = splitName(token)
       // "명란 1t"처럼 수량까지 적힌 가니쉬는 재료와 별개로 더 들어가는 양이다
-      if (name && (amount || !used.has(canonical(name, items)))) push(source, token, '')
+      // 이름만 다른 재료(파마산 1T + 그라나파다노)는 앞줄에 수량이 있으면 따로 더 올리는 것으로 본다
+      const repeated = usedNames.has(name) || usedBlank.has(canonical(name, items))
+      if (name && (amount || !repeated)) push(source, token, '')
     }
   }
   for (const e of menu.extras) push('extra', e.name, e.amount)
