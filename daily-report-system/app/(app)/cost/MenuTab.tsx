@@ -14,7 +14,23 @@ import {
 import { pct, won } from '@/lib/format'
 import { NumField, TextField } from './fields'
 
-type Sort = 'menu' | 'rate'
+type Sort = 'rate' | 'cost' | 'menu'
+
+/** 원가율이 이 이상이면 빨간색으로 알린다 (%) */
+const RATE_WARN = 30
+const RATE_HIGH = 40
+
+/** 하나도 계산되지 않은 메뉴는 0%가 아니라 "모름"이다 */
+function isUnknown(cost: MenuCost) {
+  return cost.missing === cost.lines.length
+}
+
+function rateTone(cost: MenuCost): 'high' | 'warn' | null {
+  if (isUnknown(cost) || cost.rate == null) return null
+  return cost.rate >= RATE_HIGH ? 'high' : cost.rate >= RATE_WARN ? 'warn' : null
+}
+
+const TONE_CLASS = { high: 'bg-bad text-white', warn: 'bg-bad/10 text-bad' }
 
 export function MenuTab({
   categories,
@@ -37,15 +53,20 @@ export function MenuTab({
   patchMenu: (recipe: Recipe, patch: Partial<CostMenu>) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
-  const [sort, setSort] = useState<Sort>('menu')
+  const [sort, setSort] = useState<Sort>('rate')
 
+  // 아직 모르는 메뉴는 맨 뒤로. 덜 채운 메뉴는 지금까지 계산된 "최소" 값으로 줄을 세운다
+  const rank = (id: string) => {
+    const c = costs[id]
+    return isUnknown(c) ? -1 : (sort === 'cost' ? c.cost : c.rate) ?? -1
+  }
   const groups =
-    sort === 'rate'
+    sort !== 'menu'
       ? [
           {
-            id: 'rate',
-            name: '원가율 높은 순',
-            list: [...recipes].sort((a, b) => (costs[b.id].rate ?? -1) - (costs[a.id].rate ?? -1)),
+            id: sort,
+            name: sort === 'rate' ? '원가율 높은 순' : '원가 금액 높은 순',
+            list: [...recipes].sort((a, b) => rank(b.id) - rank(a.id)),
           },
         ]
       : categories
@@ -66,10 +87,18 @@ export function MenuTab({
           onChange={(e) => setSort(e.target.value as Sort)}
           className="fld-input !w-auto !py-2"
         >
-          <option value="menu">분류별</option>
           <option value="rate">원가율 높은 순</option>
+          <option value="cost">원가 금액 높은 순</option>
+          <option value="menu">분류별</option>
         </select>
       </div>
+      <p className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
+        <span className={`pill ${TONE_CLASS.high}`}>원가율 {RATE_HIGH}% 이상</span>
+        <span className={`pill ${TONE_CLASS.warn}`}>
+          {RATE_WARN}~{RATE_HIGH}%
+        </span>
+        <span>&ldquo;최소&rdquo;는 재료를 다 넣으면 더 올라갑니다.</span>
+      </p>
 
       <datalist id="cost-item-names">
         {itemNames.map((n) => (
@@ -122,6 +151,9 @@ function MenuRow({
 }) {
   const empty = cost.lines.length === 0
   const finished = cost.complete && cost.rate != null
+  const unknown = isUnknown(cost)
+  const tone = rateTone(cost)
+  const atLeast = cost.missing > 0 ? '최소 ' : ''
 
   return (
     <div className="border-b border-line-soft last:border-b-0">
@@ -134,10 +166,22 @@ function MenuRow({
         >
           <span className={`text-[11px] text-muted transition ${open ? 'rotate-90' : ''}`}>▶</span>
           <span className="min-w-0 flex-1 text-[14px] font-bold">{recipe.name}</span>
-          {finished && (
-            <span className="text-right tabular-nums">
-              <span className="block text-[14px] font-extrabold">{pct(cost.rate!)}</span>
-              <span className="block text-[11.5px] text-muted">원가 {won(cost.cost)}</span>
+          {!unknown && (
+            <span className="shrink-0 text-right tabular-nums">
+              {cost.rate != null && (
+                <span
+                  className={
+                    tone
+                      ? `pill !text-[13px] ${TONE_CLASS[tone]}`
+                      : `block text-[14px] font-extrabold ${finished ? '' : 'text-muted'}`
+                  }
+                >
+                  {atLeast + pct(cost.rate)}
+                </span>
+              )}
+              <span className="block text-[11.5px] text-muted">
+                원가 {atLeast + won(cost.cost)}
+              </span>
             </span>
           )}
         </button>
@@ -173,7 +217,7 @@ export function MenuResult({
   patch: (p: Partial<CostMenu>) => void
 }) {
   // 아직 하나도 계산되지 않았으면 "₩0"이 아니라 빈 값으로 둔다
-  const unknown = cost.missing === cost.lines.length
+  const unknown = isUnknown(cost)
   const atLeast = cost.missing > 0 ? '최소 ' : ''
   const atMost = cost.missing > 0 ? '최대 ' : ''
   return (
@@ -196,6 +240,7 @@ export function MenuResult({
           label="원가율"
           value={unknown || cost.rate == null ? '–' : atLeast + pct(cost.rate)}
           strong
+          bad={rateTone(cost) != null}
         />
         <Figure
           label="남는 돈"
